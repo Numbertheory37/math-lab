@@ -129,6 +129,7 @@ from mathlab.definite import definite_integral\r
 from mathlab.directional import direction_picture, directional_derivative, number\r
 from mathlab.curl_div import curl_divergence, curl_picture\r
 from mathlab.divergence_theorem import divergence_theorem, flux_picture\r
+from mathlab.exam import exam_check, exam_question_request, exam_solution\r
 from mathlab.green import green, green_sweep\r
 from mathlab.stokes import cap_picture, stokes\r
 from mathlab.surfaces import surface_integral, surface_picture\r
@@ -391,6 +392,11 @@ OPERATIONS = {\r
     "practice": practice,\r
     "check": check,\r
     "solution": practice_solution,\r
+    # The mock proficiency exam: one question by examSeed and index, a check of\r
+    # its answer (right or wrong only), and its answer and steps once it is over.\r
+    "examQuestion": exam_question_request,\r
+    "examCheck": exam_check,\r
+    "examSolution": exam_solution,\r
 }\r
 \r
 \r
@@ -671,6 +677,10 @@ from mathlab.expressions import X, Y, to_latex\r
 CHECK_POINTS = (-2.37, -1.29, -0.53, 0.31, 0.87, 1.67, 2.61)\r
 # (x, y) points for functions of two variables, in all four quadrants.\r
 CHECK_POINTS_2D = tuple(zip(CHECK_POINTS, (1.13, -0.71, 2.07, -1.83, 0.47, -2.29, 1.59)))\r
+# (x, y, z) points for functions of three variables, in many octants.\r
+CHECK_POINTS_3D = tuple(\r
+    (x, y, z) for (x, y), z in zip(CHECK_POINTS_2D, (0.83, -1.41, 1.97, -0.67, 2.23, -1.79, 0.59))\r
+)\r
 MIN_CHECK_POINTS = 3\r
 CHECK_PRECISION_DIGITS = 30\r
 CHECK_TOLERANCE = mpmath.mpf("1e-12")\r
@@ -724,6 +734,8 @@ def real_value(compute):\r
 \r
 \r
 def check_points_for(variables):\r
+    if len(variables) == 3:\r
+        return CHECK_POINTS_3D\r
     return CHECK_POINTS_2D if len(variables) == 2 else tuple((point,) for point in CHECK_POINTS)\r
 \r
 \r
@@ -759,11 +771,13 @@ def compare_at_check_points(expected, actual, variables=(X,), points=None):\r
 \r
 \r
 def agree_numerically(first, second, variables=(X,)):\r
-    """True when two expressions have the same value at every check point."""\r
-    _, disagreed = compare_at_check_points(\r
+    """True when two expressions have the same value at every check point\r
+    where both have one, and there is at least one such point: points where\r
+    neither can be evaluated prove nothing."""\r
+    agreed, disagreed = compare_at_check_points(\r
         numeric_function(first, variables), numeric_function(second, variables), variables\r
     )\r
-    return disagreed == 0\r
+    return agreed > 0 and disagreed == 0\r
 \r
 \r
 def numeric_check(agreed, disagreed, verified_detail, failed_detail):\r
@@ -3767,6 +3781,7 @@ from mathlab.planes import plane_equation_latex\r
 \r
 LINE_HELP = "Type the line as (x₀, y₀, z₀) + t(a, b, c), or as x = …, y = …, z = …, using t."\r
 PLANE_HELP = "Type the plane's whole equation, such as 2x - y + 3z = 5."\r
+VECTOR_HELP = "Type the vector as ⟨a, b, c⟩ or (a, b, c), such as (2/3, -1/3, 2/3)."\r
 \r
 # \\left and \\right before a bracket only size it.\r
 SIZING = re.compile(r"\\\\m?(?:left|right)(?=[()\\[\\]<>.]|\\\\langle|\\\\rangle|\\\\lt|\\\\gt)")\r
@@ -3783,7 +3798,7 @@ def latex_number(latex, variables):\r
     return parse_function(latex_to_text(latex), variables)\r
 \r
 \r
-def vector_groups(latex):\r
+def vector_groups(latex, help_message=LINE_HELP):\r
     """The (start, end, components) of each top-level ( , , ) in latex."""\r
     groups, stack = [], []\r
     for index, character in enumerate(latex):\r
@@ -3791,7 +3806,7 @@ def vector_groups(latex):\r
             stack.append([character, index, []])\r
         elif character in ")]}":\r
             if not stack:\r
-                raise InputError(LINE_HELP)\r
+                raise InputError(help_message)\r
             opening, start, commas = stack.pop()\r
             if opening == "(" and character == ")" and commas and not stack:\r
                 cuts = [start, *commas, index]\r
@@ -3800,8 +3815,25 @@ def vector_groups(latex):\r
         elif character == "," and stack and stack[-1][0] == "(":\r
             stack[-1][2].append(index)\r
     if stack:\r
-        raise InputError(LINE_HELP)\r
+        raise InputError(help_message)\r
     return groups\r
+\r
+\r
+def parse_vector_answer(latex):\r
+    """A typed vector, like ⟨2/3, -1/3, 2/3⟩ or (1, 0, \\\\sqrt{2}), as a 3 by 1\r
+    matrix of numbers. A name in front, like u = ⟨…⟩, is allowed."""\r
+    latex = SIZING.sub("", latex.strip())\r
+    for written, read in ANGLE_BRACKETS:\r
+        latex = latex.replace(written, read)\r
+    latex = TRAILING_SPACE.sub("", latex.split("=")[-1].strip()).strip()\r
+    groups = vector_groups(latex, VECTOR_HELP)\r
+    # Exactly one ( , , ) and nothing else around it.\r
+    if len(groups) != 1 or groups[0][0] != 0 or groups[0][1] != len(latex) or len(groups[0][2]) != 3:\r
+        raise InputError(VECTOR_HELP)\r
+    components = [latex_number(part, ()) for part in groups[0][2]]\r
+    if any(component.free_symbols for component in components):\r
+        raise InputError("Each component of the vector is a number, like 2, -1/3, or √2.")\r
+    return sympy.Matrix(components)\r
 \r
 \r
 def coordinates_from_vectors(latex):\r
@@ -3898,6 +3930,616 @@ def same_plane(answer, expected):\r
 \r
 def plane_latex(normal, d):\r
     return plane_equation_latex(*normal, d)\r
+`,"./python/mathlab/exam.py":`"""A mock Calculus III proficiency exam, shaped like UIUC's MATH 241 one: 27\r
+questions across the course, the first few basic multiple choice, then\r
+multiple choice and short answer that get harder, in 120 minutes.\r
+\r
+Each question comes from a lesson's practice problems, built from a seed\r
+taken from the exam's seed, so every exam is new but the same exam can be\r
+rebuilt for checking and grading. Checks only say right or wrong: answers\r
+and steps are sent only once the exam is over.\r
+"""\r
+\r
+import functools\r
+import random\r
+\r
+import sympy\r
+\r
+from mathlab.exam_graphs import GRAPH_QUESTIONS\r
+from mathlab.expressions import InputError, X, Y, to_latex\r
+from mathlab.practice import (\r
+    ANSWER_LABELS,\r
+    cached_problem,\r
+    expected_latex,\r
+    is_correct,\r
+    read_answer,\r
+)\r
+from mathlab.vectors import vector_latex\r
+\r
+CHOICE, SHORT = "choice", "short"\r
+# How many times each kind of question may be checked.\r
+CHECKS = {CHOICE: 2, SHORT: 3}\r
+CHOICE_COUNT = 4\r
+\r
+# The 27 questions: the lesson, its practice level (only Lines and planes has\r
+# levels), and the format, in course order, basic multiple choice first.\r
+BLUEPRINT = [\r
+    # Basic multiple choice.\r
+    ("vectors", 1, CHOICE),\r
+    ("cross-product", 1, CHOICE),\r
+    ("lines-and-planes", 1, CHOICE),\r
+    ("partial-derivatives", 1, CHOICE),\r
+    ("space-curves", 1, CHOICE),\r
+    ("directional-derivatives", 1, CHOICE),\r
+    # Through the course, multiple choice and short answer.\r
+    ("tangent-planes", 1, SHORT),\r
+    ("lines-and-planes", 2, SHORT),\r
+    ("optimization", 1, CHOICE),\r
+    ("double-integrals", 1, SHORT),\r
+    ("polar-double-integrals", 1, CHOICE),\r
+    ("triple-integrals", 1, SHORT),\r
+    ("cylindrical-spherical", 1, CHOICE),\r
+    ("change-of-variables", 1, SHORT),\r
+    ("line-integrals", 1, CHOICE),\r
+    ("greens-theorem", 1, SHORT),\r
+    ("curl-divergence", 1, CHOICE),\r
+    ("surface-integrals", 1, SHORT),\r
+    ("stokes-theorem", 1, SHORT),\r
+    ("divergence-theorem", 1, CHOICE),\r
+    # The hardest: exam-level problems, multi-step or read from a graph.\r
+    ("lines-and-planes", 3, SHORT),\r
+    ("graph-match", 1, CHOICE),\r
+    ("graph-contour-signs", 1, CHOICE),\r
+    ("optimization", 1, SHORT),\r
+    ("graph-region", 1, SHORT),\r
+    ("graph-field", 1, CHOICE),\r
+    ("divergence-theorem", 1, SHORT),\r
+]\r
+QUESTION_COUNT = len(BLUEPRINT)\r
+DURATION_MINUTES = 120\r
+\r
+\r
+class Question:\r
+    def __init__(self, problem, format, choices=None, correct_choice=None):\r
+        self.problem = problem\r
+        self.format = format\r
+        self.choices = choices\r
+        self.correct_choice = correct_choice\r
+\r
+\r
+def question_seed(exam_seed, index):\r
+    return random.Random(f"{exam_seed}-{index}").randrange(10**9)\r
+\r
+\r
+def same_answer(problem, first, second):\r
+    if problem.kind == "vector":\r
+        return all(is_correct(a, b, ()) for a, b in zip(first, second))\r
+    return is_correct(first, second, problem.variables)\r
+\r
+\r
+def mistakes(problem):\r
+    """Wrong answers a student might give: a flipped sign, twice or half the\r
+    answer, one off, a swapped component or variable."""\r
+    expected = problem.expected\r
+    if problem.kind == "vector":\r
+        swapped = sympy.Matrix([expected[1], expected[0], expected[2]])\r
+        first_flipped = sympy.Matrix([-expected[0], expected[1], expected[2]])\r
+        last_flipped = sympy.Matrix([expected[0], expected[1], -expected[2]])\r
+        return [-expected, 2 * expected, swapped, first_flipped, last_flipped]\r
+    candidates = [-expected, 2 * expected, expected / 2, expected + 1, expected - 1]\r
+    if problem.variables:\r
+        candidates.append(expected.subs({X: Y, Y: X}, simultaneous=True))\r
+    elif expected != 0:\r
+        candidates.append(1 / expected)\r
+    return [sympy.simplify(candidate) for candidate in candidates]\r
+\r
+\r
+def choice_latex(problem, answer):\r
+    return vector_latex(answer) if problem.kind == "vector" else to_latex(answer)\r
+\r
+\r
+def multiple_choice(rng, problem):\r
+    """Four choices, one right, or None when the problem can't fairly be\r
+    multiple choice (its answer is a line or plane without choices of its\r
+    own, or any multiple of a vector)."""\r
+    if problem.choices is not None:\r
+        return problem.choices, problem.correct_choice\r
+    if problem.kind not in ("value", "vector"):\r
+        return None\r
+    wrong = []\r
+    for candidate in rng.sample(mistakes(problem), k=len(mistakes(problem))):\r
+        if same_answer(problem, candidate, problem.expected):\r
+            continue\r
+        if any(same_answer(problem, candidate, other) for other in wrong):\r
+            continue\r
+        wrong.append(candidate)\r
+        if len(wrong) == CHOICE_COUNT - 1:\r
+            break\r
+    if len(wrong) < CHOICE_COUNT - 1:\r
+        return None\r
+    answers = [problem.expected, *wrong]\r
+    rng.shuffle(answers)\r
+    correct = next(index for index, answer in enumerate(answers) if answer is problem.expected)\r
+    return [choice_latex(problem, answer) for answer in answers], correct\r
+\r
+\r
+@functools.lru_cache(maxsize=64)\r
+def exam_question(exam_seed, index):\r
+    if not 0 <= index < QUESTION_COUNT:\r
+        raise InputError("That exam question doesn't exist.")\r
+    lesson, level, format = BLUEPRINT[index]\r
+    seed = question_seed(exam_seed, index)\r
+    if lesson in GRAPH_QUESTIONS:\r
+        problem = GRAPH_QUESTIONS[lesson](random.Random(seed))\r
+    else:\r
+        problem = cached_problem(lesson, seed, level)\r
+    if format == CHOICE or problem.choices is not None:\r
+        made = multiple_choice(random.Random(seed), problem)\r
+        if made is not None:\r
+            return Question(problem, CHOICE, *made)\r
+    return Question(problem, SHORT)\r
+\r
+\r
+def question_from(request):\r
+    exam_seed, index = request.get("examSeed"), request.get("index")\r
+    if not isinstance(exam_seed, int) or not isinstance(index, int):\r
+        raise InputError("That exam question doesn't exist.")\r
+    return exam_question(exam_seed, index)\r
+\r
+\r
+def exam_question_request(request):\r
+    """One question to show: never its answer."""\r
+    question = question_from(request)\r
+    return {\r
+        "ok": True,\r
+        "operation": "examQuestion",\r
+        "index": request["index"],\r
+        "prompt": question.problem.prompt,\r
+        "answerLabel": None if question.format == CHOICE else ANSWER_LABELS.get(question.problem.kind),\r
+        "choices": question.choices if question.format == CHOICE else None,\r
+        "checks": CHECKS[question.format],\r
+        "format": question.format,\r
+        # Pictures, for graph questions: one with the prompt, or one per choice.\r
+        "figure": question.problem.figure,\r
+        "choiceFigures": question.problem.choice_figures if question.format == CHOICE else None,\r
+    }\r
+\r
+\r
+def exam_check(request):\r
+    """Whether an answer is right, and how it was read: never the right answer."""\r
+    question = question_from(request)\r
+    if question.format == CHOICE:\r
+        choice = request.get("choice")\r
+        if not isinstance(choice, int) or not 0 <= choice < len(question.choices):\r
+            raise InputError("Pick one of the choices first.")\r
+        return {\r
+            "ok": True,\r
+            "operation": "examCheck",\r
+            "correct": choice == question.correct_choice,\r
+            "yourAnswerLatex": question.choices[choice],\r
+        }\r
+    answer = request.get("answer", "")\r
+    if not isinstance(answer, str) or not answer.strip():\r
+        raise InputError("Type your answer in the box first.")\r
+    correct, your_answer = read_answer(question.problem, answer)\r
+    return {"ok": True, "operation": "examCheck", "correct": correct, "yourAnswerLatex": your_answer}\r
+\r
+\r
+def exam_solution(request):\r
+    """The right answer and its steps, for the results once the exam is over."""\r
+    question = question_from(request)\r
+    answer = (\r
+        question.choices[question.correct_choice]\r
+        if question.format == CHOICE\r
+        else expected_latex(question.problem)\r
+    )\r
+    return {"ok": True, "operation": "examSolution", "answerLatex": answer, "steps": question.problem.steps}\r
+`,"./python/mathlab/exam_graphs.py":`"""Graph questions for the mock proficiency exam: match a function to its\r
+surface or contour map, match a vector field to its arrows, read the signs of\r
+the partial derivatives off a contour map, and integrate over a region shown\r
+in a picture.\r
+\r
+Each question is a practice Problem with pictures attached: figure, shown with\r
+the prompt, and choice_figures, one per choice. A picture is sent as numbers\r
+(a grid of values, arrows, or a region's edges) for the page to draw, so the\r
+formulas behind the choices stay here.\r
+"""\r
+\r
+import collections\r
+import math\r
+\r
+import sympy\r
+\r
+from mathlab.double import iterated_integral\r
+from mathlab.expressions import X, Y, to_latex\r
+from mathlab.practice import Problem\r
+from mathlab.steps import make_step, separate\r
+from mathlab.vectors import vector_latex\r
+\r
+CHOICE_LETTERS = "ABCD"\r
+GRAPH_CHOICES = [rf"\\text{{Graph {letter}}}" for letter in CHOICE_LETTERS]\r
+\r
+# A choice for a matching question: the formula, its look-alike group (so the\r
+# wrong choices include the ones easiest to confuse with it), and how to\r
+# recognize its picture.\r
+Shape = collections.namedtuple("Shape", "formula group description")\r
+\r
+SURFACES = [\r
+    Shape(X**2 + Y**2, "round", "a bowl (a paraboloid), opening upward, steeper farther from the $z$-axis"),\r
+    Shape(sympy.sqrt(X**2 + Y**2), "round", "a cone: its height is the distance from the $z$-axis, so its sides are straight, with a point at the origin"),\r
+    Shape(4 * sympy.exp(-(X**2 + Y**2) / 2), "round", "a single bump, highest at the origin and flattening out toward $0$ far from it"),\r
+    Shape(X**2 - Y**2, "saddle", "a saddle that curves up along the $x$-axis and down along the $y$-axis"),\r
+    Shape(X * Y, "saddle", "a saddle turned 45°: it is $0$ along both axes, rises over the first and third quadrants ($xy > 0$), and falls over the second and fourth"),\r
+    Shape(X**2, "cylinder", "a parabolic cylinder: the parabola $z = x^2$ slid along the $y$-axis, the same for every $y$"),\r
+    Shape(Y**2, "cylinder", "a parabolic cylinder: the parabola $z = y^2$ slid along the $x$-axis, the same for every $x$"),\r
+    Shape(sympy.sin(X), "waves", "waves that change only with $x$, so the crests run parallel to the $y$-axis"),\r
+    Shape(sympy.sin(Y), "waves", "waves that change only with $y$, so the crests run parallel to the $x$-axis"),\r
+    Shape(6 - X - Y, "flat", "a plane, sloping down as $x$ or $y$ grows"),\r
+]\r
+\r
+ELLIPSE_LEVELS = [1, 2, 4, 6, 8]\r
+HYPERBOLA_LEVELS = [-4, -2, -1, 1, 2, 4]\r
+LINE_LEVELS = [-6, -4, -2, 0, 2, 4, 6]\r
+PARABOLA_LEVELS = [-4, -2, 0, 2, 4]\r
+CONTOURS = [\r
+    (Shape(X**2 + Y**2, "ellipse", "circles centered at the origin"), ELLIPSE_LEVELS),\r
+    (Shape(X**2 + 4 * Y**2, "ellipse", "ellipses twice as wide as they are tall: $x^2 + 4y^2 = c$ crosses the $x$-axis at $\\\\pm\\\\sqrt{c}$ and the $y$-axis at $\\\\pm\\\\sqrt{c}/2$"), ELLIPSE_LEVELS),\r
+    (Shape(4 * X**2 + Y**2, "ellipse", "ellipses twice as tall as they are wide: $4x^2 + y^2 = c$ crosses the $x$-axis at $\\\\pm\\\\sqrt{c}/2$ and the $y$-axis at $\\\\pm\\\\sqrt{c}$"), ELLIPSE_LEVELS),\r
+    (Shape(X**2 - Y**2, "hyperbola", "hyperbolas: for $c > 0$ they open left and right, for $c < 0$ up and down"), HYPERBOLA_LEVELS),\r
+    (Shape(X * Y, "hyperbola", "hyperbolas in the quadrants: $xy = c$ is in the first and third quadrants for $c > 0$, the second and fourth for $c < 0$"), HYPERBOLA_LEVELS),\r
+    (Shape(X + 2 * Y, "line", "parallel lines $y = (c - x)/2$, with slope $-1/2$"), LINE_LEVELS),\r
+    (Shape(2 * X + Y, "line", "parallel lines $y = c - 2x$, with slope $-2$"), LINE_LEVELS),\r
+    (Shape(Y - X**2, "parabola", "parabolas $y = x^2 + c$, opening up"), PARABOLA_LEVELS),\r
+    (Shape(X - Y**2, "parabola", "parabolas $x = y^2 + c$, opening to the right"), PARABOLA_LEVELS),\r
+]\r
+\r
+FIELDS = [\r
+    Shape((X, Y), "radial", "points straight away from the origin, longer farther out"),\r
+    Shape((-X, -Y), "radial", "points straight toward the origin, longer farther out"),\r
+    Shape((-Y, X), "rotation", "circles the origin counterclockwise, longer farther out"),\r
+    Shape((Y, -X), "rotation", "circles the origin clockwise, longer farther out"),\r
+    Shape((Y, X), "hyperbolic", "flows in along the line $y = -x$ and out along the line $y = x$"),\r
+    Shape((X, -Y), "hyperbolic", "flows in along the $y$-axis and out along the $x$-axis"),\r
+    Shape((Y, sympy.Integer(0)), "shear", "is horizontal everywhere: right above the $x$-axis, left below it, and $0$ on it"),\r
+    Shape((sympy.Integer(0), X), "shear", "is vertical everywhere: up to the right of the $y$-axis, down to the left of it, and $0$ on it"),\r
+]\r
+\r
+# Points where a field question's steps look at the arrows.\r
+FIELD_CHECK_POINTS = [(1, 0), (0, 1), (1, 1)]\r
+\r
+\r
+def grid(low, high, count):\r
+    step = (high - low) / (count - 1)\r
+    return [round(low + index * step, 6) for index in range(count)]\r
+\r
+\r
+def rounded(value):\r
+    """Four significant digits: enough to draw, and keeps the saved exam small."""\r
+    return float(f"{value:.4g}")\r
+\r
+\r
+def sample(formula, xs, ys):\r
+    """f at every grid point, rows[j][i] = f(xs[i], ys[j]), None where undefined."""\r
+    evaluate = sympy.lambdify((X, Y), formula, "math")\r
+    rows = []\r
+    for y in ys:\r
+        row = []\r
+        for x in xs:\r
+            try:\r
+                value = float(evaluate(x, y))\r
+            except (ValueError, ZeroDivisionError, OverflowError, TypeError):\r
+                value = None\r
+            row.append(rounded(value) if value is not None and math.isfinite(value) else None)\r
+        rows.append(row)\r
+    return rows\r
+\r
+\r
+def surface_figure(formula):\r
+    xs = ys = grid(-3, 3, 25)\r
+    return {"kind": "surface", "x": xs, "y": ys, "z": sample(formula, xs, ys)}\r
+\r
+\r
+def contour_figure(formula, levels, point=None):\r
+    # A step of 1/8, so whole-number points like P are on the grid.\r
+    xs = ys = grid(-3, 3, 49)\r
+    return {\r
+        "kind": "contour",\r
+        "x": xs,\r
+        "y": ys,\r
+        "f": sample(formula, xs, ys),\r
+        "levels": [rounded(level) for level in levels],\r
+        "point": point,\r
+    }\r
+\r
+\r
+def field_figure(components):\r
+    arrows = []\r
+    for x in range(-2, 3):\r
+        for y in range(-2, 3):\r
+            u, v = (float(component.subs({X: x, Y: y})) for component in components)\r
+            arrows.append([x, y, u, v])\r
+    return {"kind": "field", "arrows": arrows}\r
+\r
+\r
+def matching_choices(rng, pool, right):\r
+    """The right shape and three wrong ones, its look-alikes first, shuffled.\r
+    Returns the four and where the right one ended up."""\r
+    look_alikes = [shape for shape in pool if shape is not right and shape.group == right.group]\r
+    others = [shape for shape in pool if shape is not right and shape.group != right.group]\r
+    rng.shuffle(look_alikes)\r
+    rng.shuffle(others)\r
+    picked = [right, *(look_alikes + others)[: len(CHOICE_LETTERS) - 1]]\r
+    rng.shuffle(picked)\r
+    return picked, picked.index(right)\r
+\r
+\r
+def graph_choice_problem(prompt, steps, figures, correct, figure=None):\r
+    """A multiple-choice problem whose choices are pictures, Graph A to D."""\r
+    # No expected value: a choice question is checked by which choice is right.\r
+    problem = Problem(prompt, None, (), steps)\r
+    problem.choices = GRAPH_CHOICES\r
+    problem.correct_choice = correct\r
+    problem.choice_figures = figures\r
+    problem.figure = figure\r
+    return problem\r
+\r
+\r
+def answer_step(correct):\r
+    return make_step("The answer", f"So the answer is Graph {CHOICE_LETTERS[correct]}.", [])\r
+\r
+\r
+def surface_match_problem(rng):\r
+    right = rng.choice(SURFACES)\r
+    picked, correct = matching_choices(rng, SURFACES, right)\r
+    formula = right.formula\r
+    traces = make_step(\r
+        "Look at the traces",\r
+        "Cut the surface with the planes $y = 0$ and $x = 0$: the curves left show its shape. "\r
+        f"Here they show {right.description}.",\r
+        [\r
+            separate(\r
+                rf"y = 0: \\quad z = {to_latex(formula.subs(Y, 0))}",\r
+                rf"x = 0: \\quad z = {to_latex(formula.subs(X, 0))}",\r
+            )\r
+        ],\r
+    )\r
+    return graph_choice_problem(\r
+        rf"Which graph is the surface $z = {to_latex(formula)}$?",\r
+        [traces, answer_step(correct)],\r
+        [surface_figure(shape.formula) for shape in picked],\r
+        correct,\r
+    )\r
+\r
+\r
+def contour_match_problem(rng):\r
+    shapes = [shape for shape, _ in CONTOURS]\r
+    right = rng.choice(shapes)\r
+    picked, correct = matching_choices(rng, shapes, right)\r
+    levels_of = {id(shape): levels for shape, levels in CONTOURS}\r
+    formula = right.formula\r
+    curves = make_step(\r
+        "Set f equal to a constant",\r
+        f"Each level curve is $f(x, y) = c$ for one number $c$. Here they are {right.description}.",\r
+        [rf"{to_latex(formula)} = c"],\r
+    )\r
+    return graph_choice_problem(\r
+        rf"Which graph is the contour map of $f(x, y) = {to_latex(formula)}$? Each level curve is labeled with its value.",\r
+        [curves, answer_step(correct)],\r
+        [contour_figure(shape.formula, levels_of[id(shape)]) for shape in picked],\r
+        correct,\r
+    )\r
+\r
+\r
+def graph_match_problem(rng):\r
+    """Match a function to its graph: a surface or a contour map."""\r
+    return (surface_match_problem if rng.random() < 0.5 else contour_match_problem)(rng)\r
+\r
+\r
+def field_match_problem(rng):\r
+    right = rng.choice(FIELDS)\r
+    picked, correct = matching_choices(rng, FIELDS, right)\r
+    field = sympy.Matrix(right.formula)\r
+    values = [\r
+        rf"\\mathbf{{F}}({x}, {y}) = {vector_latex(field.subs({X: x, Y: y}))}"\r
+        for x, y in FIELD_CHECK_POINTS\r
+    ]\r
+    arrows = make_step(\r
+        "Check a few arrows",\r
+        "Put a few points into $\\\\mathbf{F}$: each value is the arrow drawn at that point. "\r
+        f"Together they show that $\\\\mathbf{{F}}$ {right.description}.",\r
+        [separate(*values)],\r
+    )\r
+    return graph_choice_problem(\r
+        rf"Which graph shows the vector field $\\mathbf{{F}}(x, y) = {vector_latex(field)}$?",\r
+        [arrows, answer_step(correct)],\r
+        [field_figure(shape.formula) for shape in picked],\r
+        correct,\r
+    )\r
+\r
+\r
+SIGN_CHOICES = [\r
+    r"f_x > 0 \\text{ and } f_y > 0",\r
+    r"f_x > 0 \\text{ and } f_y < 0",\r
+    r"f_x < 0 \\text{ and } f_y > 0",\r
+    r"f_x < 0 \\text{ and } f_y < 0",\r
+]\r
+POINT_COORDINATES = (-2, -1, 1, 2)\r
+\r
+\r
+def level_spacing(low, high):\r
+    """A round gap between labeled levels, giving about a dozen curves."""\r
+    rough = (high - low) / 12\r
+    return next(step for step in (1, 2, 4, 5, 10, 20, 25, 50) if step >= rough)\r
+\r
+\r
+def contour_signs_problem(rng):\r
+    a, b = rng.choice([1, 2, 3]), rng.choice([1, 2, 3])\r
+    formula = rng.choice([a * X**2 + b * Y**2, a * X**2 - b * Y**2, a * X * Y, Y - a * X**2, X - b * Y**2])\r
+    fx, fy = sympy.diff(formula, X), sympy.diff(formula, Y)\r
+    points = [\r
+        (x, y)\r
+        for x in POINT_COORDINATES\r
+        for y in POINT_COORDINATES\r
+        if fx.subs({X: x, Y: y}) != 0 and fy.subs({X: x, Y: y}) != 0\r
+    ]\r
+    px, py = rng.choice(points)\r
+    at_point = {X: px, Y: py}\r
+    fx_value, fy_value = fx.subs(at_point), fy.subs(at_point)\r
+    value = formula.subs(at_point)\r
+\r
+    figure = contour_figure(formula, [], [px, py])\r
+    values = [entry for row in figure["f"] for entry in row if entry is not None]\r
+    low, high = min(values), max(values)\r
+    spacing = level_spacing(low, high)\r
+    # The curve through P, and evenly spaced ones on both sides of it.\r
+    figure["levels"] = [\r
+        int(value + k * spacing) for k in range(-60, 61) if low < value + k * spacing < high\r
+    ]\r
+\r
+    def change(positive):\r
+        return ("increase", "positive") if positive else ("decrease", "negative")\r
+\r
+    x_change, x_sign = change(fx_value > 0)\r
+    y_change, y_sign = change(fy_value > 0)\r
+    read = make_step(\r
+        "Read the map",\r
+        rf"Moving right from $P$ (increasing $x$), the level values {x_change}, so $f_x$ is "\r
+        rf"{x_sign} at $P$. Moving up (increasing $y$), they {y_change}, so $f_y$ is {y_sign}.",\r
+        [],\r
+    )\r
+    formula_check = make_step(\r
+        "Check with the formula",\r
+        rf"The map was drawn from $f(x, y) = {to_latex(formula)}$, and its partial derivatives at $P$ agree.",\r
+        [\r
+            separate(\r
+                rf"f_x = {to_latex(fx)}, \\quad f_x({px}, {py}) = {to_latex(fx_value)} {'>' if fx_value > 0 else '<'} 0",\r
+                rf"f_y = {to_latex(fy)}, \\quad f_y({px}, {py}) = {to_latex(fy_value)} {'>' if fy_value > 0 else '<'} 0",\r
+            )\r
+        ],\r
+    )\r
+    problem = Problem(\r
+        rf"The contour map of a function $f$ is shown, each level curve labeled with its value. "\r
+        rf"At the point $P = ({px}, {py})$, which is true?",\r
+        None,\r
+        (),\r
+        [read, formula_check],\r
+    )\r
+    problem.choices = SIGN_CHOICES\r
+    problem.correct_choice = (0 if fx_value > 0 else 2) + (0 if fy_value > 0 else 1)\r
+    problem.figure = figure\r
+    return problem\r
+\r
+\r
+def path(x_of, t_low, t_high, y_of, count=41):\r
+    """A boundary piece (x(t), y(t)) as numbers to draw."""\r
+    ts = [t_low + (t_high - t_low) * index / (count - 1) for index in range(count)]\r
+    return {"x": [rounded(float(x_of(t))) for t in ts], "y": [rounded(float(y_of(t))) for t in ts]}\r
+\r
+\r
+def label(x, y, text, position):\r
+    return {"x": x, "y": y, "text": text, "position": position}\r
+\r
+\r
+def written_line(constant, slope):\r
+    """Like "4 − 2x", as plain text for a picture's label."""\r
+    term = "x" if slope == 1 else f"{slope}x"\r
+    return f"{constant} − {term}"\r
+\r
+\r
+def region_problem(rng):\r
+    """∬_R f dA over a region given only by its picture, with its edges labeled."""\r
+    kind = rng.choice(["parabola-line", "triangle", "cap", "above-diagonal"])\r
+    if kind == "parabola-line":\r
+        c = rng.choice([1, 2, 3])\r
+        pieces = [path(lambda t: t, 0, c, lambda t: t**2), path(lambda t: c - t, 0, c, lambda t: c * (c - t))]\r
+        line_text = "y = x" if c == 1 else f"y = {c}x"\r
+        labels = [\r
+            label(0.7 * c, (0.7 * c) ** 2, "y = x²", "bottom right"),\r
+            label(0.4 * c, 0.4 * c * c, line_text, "top left"),\r
+            label(c, c * c, f"({c}, {c * c})", "middle right"),\r
+        ]\r
+        inside, outside, inner, outer = Y, X, (X**2, c * X), (0, c)\r
+        reading = (\r
+            rf"$R$ lies above $y = x^2$ and below \${line_text}$. They meet where "\r
+            rf"$x^2 = {c if c != 1 else ''}x$, at $x = 0$ and $x = {c}$, so $x$ runs from $0$ to \${c}$, "\r
+            rf"and for each $x$, $y$ runs from $x^2$ up to \${to_latex(c * X)}$."\r
+        )\r
+        functions = [sympy.Integer(1), X, Y, X * Y]\r
+    elif kind == "triangle":\r
+        width, slope = rng.choice([(1, 2), (2, 1), (2, 2), (3, 1), (1, 3)])\r
+        height = width * slope\r
+        top = height - slope * X\r
+        pieces = [\r
+            path(lambda t: t, 0, width, lambda t: 0, 2),\r
+            path(lambda t: width - t, 0, width, lambda t: slope * t, 2),\r
+            path(lambda t: 0, 0, height, lambda t: height - t, 2),\r
+        ]\r
+        labels = [\r
+            label(width / 2, height / 2, f"y = {written_line(height, slope)}", "top right"),\r
+            label(width, 0, f"({width}, 0)", "bottom center"),\r
+            label(0, height, f"(0, {height})", "middle left"),\r
+        ]\r
+        inside, outside, inner, outer = Y, X, (0, top), (0, width)\r
+        reading = (\r
+            rf"$R$ is the triangle under the line $y = {to_latex(top)}$ in the first quadrant. "\r
+            rf"$x$ runs from $0$ to \${width}$, and for each $x$, $y$ runs from $0$ up to \${to_latex(top)}$."\r
+        )\r
+        functions = [sympy.Integer(1), X, Y, X * Y]\r
+    elif kind == "cap":\r
+        n = rng.choice([1, 2])\r
+        pieces = [\r
+            path(lambda t: t, -n, n, lambda t: n * n - t * t),\r
+            path(lambda t: n - t, 0, 2 * n, lambda t: 0, 2),\r
+        ]\r
+        labels = [label(0.6 * n, n * n - (0.6 * n) ** 2, f"y = {n * n} − x²", "top right")]\r
+        inside, outside, inner, outer = Y, X, (0, n * n - X**2), (-n, n)\r
+        reading = (\r
+            rf"$R$ lies above the $x$-axis and below $y = {to_latex(n * n - X**2)}$, which meets the "\r
+            rf"$x$-axis at $x = \\pm {n}$. So $x$ runs from $-{n}$ to \${n}$, and for each $x$, $y$ runs "\r
+            rf"from $0$ up to \${to_latex(n * n - X**2)}$."\r
+        )\r
+        functions = [sympy.Integer(1), Y, X**2]\r
+    else:\r
+        c = rng.choice([1, 2, 3])\r
+        pieces = [\r
+            path(lambda t: t, 0, c, lambda t: t, 2),\r
+            path(lambda t: c - t, 0, c, lambda t: c, 2),\r
+            path(lambda t: 0, 0, c, lambda t: c - t, 2),\r
+        ]\r
+        labels = [\r
+            label(c / 2, c / 2, "y = x", "bottom right"),\r
+            label(c / 2, c, f"y = {c}", "top center"),\r
+            label(c, c, f"({c}, {c})", "middle right"),\r
+        ]\r
+        inside, outside, inner, outer = Y, X, (X, c), (0, c)\r
+        reading = (\r
+            rf"$R$ is the triangle above the line $y = x$ and below $y = {c}$, right of the $y$-axis. "\r
+            rf"$x$ runs from $0$ to \${c}$, and for each $x$, $y$ runs from $x$ up to \${c}$."\r
+        )\r
+        functions = [sympy.Integer(1), X, Y, X * Y]\r
+\r
+    function = rng.choice(functions)\r
+    inner, outer = (tuple(map(sympy.sympify, bounds)) for bounds in (inner, outer))\r
+    _, integral_steps, value = iterated_integral(function, inside, outside, inner, outer)\r
+    read = make_step("Read the region", reading, [])\r
+    area = r" (the area of $R$)" if function == 1 else ""\r
+    problem = Problem(\r
+        rf"The shaded region $R$ is shown. Find $\\iint_R {to_latex(function)}\\, dA\${area}.",\r
+        value,\r
+        (),\r
+        [read, *integral_steps],\r
+    )\r
+    problem.figure = {"kind": "region", "boundary": pieces, "labels": labels}\r
+    return problem\r
+\r
+\r
+# The exam's graph questions, by the name its blueprint uses.\r
+GRAPH_QUESTIONS = {\r
+    "graph-match": graph_match_problem,\r
+    "graph-contour-signs": contour_signs_problem,\r
+    "graph-region": region_problem,\r
+    "graph-field": field_match_problem,\r
+}\r
 `,"./python/mathlab/expressions.py":`"""Shared symbols, the input error, and printing math as LaTeX."""\r
 \r
 import sympy\r
@@ -8099,6 +8741,7 @@ A problem is built from its lesson and a seed. Checking rebuilds the same\r
 problem from the seed, so the expected answer never has to leave Python.\r
 """\r
 \r
+import functools\r
 import random\r
 \r
 import sympy\r
@@ -8112,8 +8755,10 @@ from mathlab.derivative_steps import Differentiation, derivative_with_steps\r
 from mathlab.directional import solve_directional\r
 from mathlab.double import iterated_integral\r
 from mathlab.equation_answers import (\r
+    parallel,\r
     parse_line_answer,\r
     parse_plane_answer,\r
+    parse_vector_answer,\r
     plane_latex,\r
     same_line,\r
     same_plane,\r
@@ -8136,7 +8781,13 @@ from mathlab.planes import (\r
 )\r
 from mathlab.polar import change_to_polar\r
 from mathlab.steps import make_step, separate\r
-from mathlab.space_curves import build_space_curve, curvature_steps, velocity_steps\r
+from mathlab.space_curves import (\r
+    build_space_curve,\r
+    curvature_steps,\r
+    magnitude,\r
+    simplified,\r
+    velocity_steps,\r
+)\r
 from mathlab.surfaces import solve_surface\r
 from mathlab.tangent import solve_graph\r
 from mathlab.triple import COORDINATE_SYSTEMS, ORDERS, change_coordinates, iterated_triple_integral\r
@@ -8147,6 +8798,7 @@ from mathlab.vectors import (\r
     length,\r
     length_step,\r
     parallelogram_step,\r
+    products_latex,\r
     projection_results,\r
     vector_latex,\r
 )\r
@@ -8160,7 +8812,8 @@ class Problem:\r
     def __init__(self, prompt, expected, variables, steps, kind="value"):\r
         self.prompt = prompt  # Text with inline LaTeX between $ signs.\r
         # The exact answer: a SymPy expression, or for a "line" its (point,\r
-        # direction), or for a "plane" its (normal, d).\r
+        # direction), for a "plane" its (normal, d), or for a "vector" a\r
+        # 3 by 1 matrix. A "direction" is a vector where any nonzero multiple counts.\r
         self.expected = expected\r
         self.variables = variables  # Variables the answer may contain.\r
         self.steps = steps  # How to get the answer.\r
@@ -8168,6 +8821,10 @@ class Problem:\r
         # For multiple choice: each choice as LaTeX, and which one is right.\r
         self.choices = None\r
         self.correct_choice = None\r
+        # For the exam's graph questions: a picture with the prompt, and one\r
+        # for each choice, as numbers for the page to draw.\r
+        self.figure = None\r
+        self.choice_figures = None\r
 \r
 \r
 # What the answer box says before it, for answers that aren't one number.\r
@@ -8181,11 +8838,138 @@ def nonzero_vector(rng):\r
             return vector\r
 \r
 \r
+# How to type a vector answer, said in each prompt that asks for one.\r
+VECTOR_FORMAT = r"Type it as $\\langle a, b, c \\rangle$ or $(a, b, c)$."\r
+# Vectors with whole-number lengths, so their unit vectors are plain fractions.\r
+WHOLE_LENGTH_VECTORS = [(2, -1, 2), (1, 2, 2), (2, 3, 6), (1, 4, 8), (4, 4, 7), (2, 6, 9)]\r
+# The unknown component in "find c so the vectors are perpendicular".\r
+C = sympy.Symbol("c")\r
+\r
+\r
+def vectors_text(a, b):\r
+    return rf"$\\mathbf{{a}} = {vector_latex(a)}$ and $\\mathbf{{b}} = {vector_latex(b)}$"\r
+\r
+\r
+def vector_projection_problem(a, b):\r
+    """proj_b a, as in Stewart 12.3: ⟨3, 4, 0⟩ onto ⟨1, 0, 1⟩ is ⟨3/2, 0, 3/2⟩."""\r
+    _, projection, step = projection_results(a, b, a.dot(b))\r
+    return Problem(\r
+        rf"Find the vector projection $\\operatorname{{proj}}_{{\\mathbf{{b}}}} \\mathbf{{a}}$ for "\r
+        rf"{vectors_text(a, b)}. {VECTOR_FORMAT}",\r
+        projection.applyfunc(sympy.simplify),\r
+        (),\r
+        [dot_product_step(a, b), length_step(b, "b"), step],\r
+        kind="vector",\r
+    )\r
+\r
+\r
+def unit_vector_problem(a):\r
+    """The unit vector along a: ⟨2, -1, 2⟩ gives ⟨2/3, -1/3, 2/3⟩."""\r
+    size = length(a)\r
+    unit = (a / size).applyfunc(sympy.simplify)\r
+    step = make_step(\r
+        "Divide by the length",\r
+        r"A unit vector has length 1. Dividing $\\mathbf{a}$ by its own length keeps its "\r
+        r"direction and makes its length 1: $\\mathbf{u} = \\frac{\\mathbf{a}}{|\\mathbf{a}|}$.",\r
+        [r"\\mathbf{u}", rf"\\frac{{1}}{{{to_latex(size)}}} {vector_latex(a)}", vector_latex(unit)],\r
+    )\r
+    return Problem(\r
+        rf"Find the unit vector in the direction of $\\mathbf{{a}} = {vector_latex(a)}$. {VECTOR_FORMAT}",\r
+        unit,\r
+        (),\r
+        [length_step(a, "a"), step],\r
+        kind="vector",\r
+    )\r
+\r
+\r
+def perpendicular_problem(a, b):\r
+    """The c that makes a (which contains c) perpendicular to b: ⟨1, c, 2⟩ and\r
+    ⟨3, -1, 4⟩ need 3 - c + 8 = 0, so c = 11."""\r
+    product = sympy.expand(a.dot(b))\r
+    value = sympy.solve(product, C)[0]\r
+    steps = [\r
+        make_step(\r
+            "Perpendicular means a dot product of 0",\r
+            r"Two vectors are perpendicular exactly when $\\mathbf{a} \\cdot \\mathbf{b} = 0$, so "\r
+            r"multiply matching components, add, and set the sum equal to 0.",\r
+            [r"\\mathbf{a} \\cdot \\mathbf{b}", products_latex(a, b), to_latex(product), "0"],\r
+        ),\r
+        make_step(\r
+            "Solve for the unknown component",\r
+            r"The dot product is a number times $c$ plus a number, so solve for $c$.",\r
+            ["c", to_latex(value)],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"Find the number $c$ for which {vectors_text(a, b)} are perpendicular.",\r
+        value,\r
+        (),\r
+        steps,\r
+    )\r
+\r
+\r
+def work_problem(force, start, end):\r
+    """The work done by a constant force along a straight move: F = ⟨2, 3, 1⟩\r
+    from (0, 0, 0) to (4, 1, 2) does W = 8 + 3 + 2 = 13."""\r
+    displacement = end - start\r
+    work = force.dot(displacement)\r
+    steps = [\r
+        make_step(\r
+            "Displacement vector",\r
+            r"The object moves along the arrow from where it starts, $P$, to where it ends, $Q$: "\r
+            r"$\\mathbf{D} = Q - P$, one coordinate at a time.",\r
+            [r"\\mathbf{D}", rf"{point_latex(end)} - {point_latex(start)}", vector_latex(displacement)],\r
+        ),\r
+        make_step(\r
+            "Work as a dot product",\r
+            r"Only the part of the force along the motion does work, and the dot product measures "\r
+            r"exactly that: $W = \\mathbf{F} \\cdot \\mathbf{D} = F_1 D_1 + F_2 D_2 + F_3 D_3$.",\r
+            ["W", products_latex(force, displacement), to_latex(work)],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"A constant force $\\mathbf{{F}} = {vector_latex(force)}$ moves an object in a straight "\r
+        rf"line from \${point_latex(start)}$ to \${point_latex(end)}$. Find the work done by $\\mathbf{{F}}$.",\r
+        work,\r
+        (),\r
+        steps,\r
+    )\r
+\r
+\r
+def small_point(rng):\r
+    return sympy.Matrix([rng.randint(-3, 3) for _ in range(3)])\r
+\r
+\r
 def vector_problem(rng):\r
+    """One of the vector exercises of Stewart 12.2 and 12.3: a dot product, a\r
+    length, an angle, a scalar or vector projection, a unit vector, a\r
+    component that makes two vectors perpendicular, or the work done by a force."""\r
+    kind = rng.choice(\r
+        ["dot", "length", "angle", "component", "projection", "unit", "perpendicular", "work"]\r
+    )\r
+    if kind == "unit":\r
+        components = list(rng.choice(WHOLE_LENGTH_VECTORS))\r
+        rng.shuffle(components)\r
+        return unit_vector_problem(sympy.Matrix([value * rng.choice([1, -1]) for value in components]))\r
+    if kind == "perpendicular":\r
+        index = rng.randrange(3)\r
+        a = nonzero_vector(rng)\r
+        b = nonzero_vector(rng)\r
+        while b[index] == 0:\r
+            b = nonzero_vector(rng)\r
+        a[index] = C\r
+        return perpendicular_problem(a, b)\r
+    if kind == "work":\r
+        start = small_point(rng)\r
+        end = small_point(rng)\r
+        while end == start:\r
+            end = small_point(rng)\r
+        return work_problem(nonzero_vector(rng), start, end)\r
     a, b = nonzero_vector(rng), nonzero_vector(rng)\r
+    if kind == "projection":\r
+        return vector_projection_problem(a, b)\r
     dot = a.dot(b)\r
-    vectors = rf"$\\mathbf{{a}} = {vector_latex(a)}$ and $\\mathbf{{b}} = {vector_latex(b)}$"\r
-    kind = rng.choice(["dot", "length", "angle", "component"])\r
+    vectors = vectors_text(a, b)\r
     if kind == "dot":\r
         return Problem(\r
             rf"Find $\\mathbf{{a}} \\cdot \\mathbf{{b}}$ for {vectors}.", dot, (), [dot_product_step(a, b)]\r
@@ -8209,11 +8993,140 @@ def vector_problem(rng):\r
         [dot_product_step(a, b), length_step(b, "b"), step],\r
     )\r
 \r
+def partial_step(function, variable, variables, name="f"):\r
+    """∂(function)/∂(variable) as one step, with the rules it used inside it."""\r
+    derivative, steps, _ = derivative_with_steps(function, Differentiation(variable, partial=True), variables)\r
+    others = [to_latex(other) for other in variables if other != variable]\r
+    held = " and ".join(f"\${other}$" for other in others)\r
+    step = make_step(\r
+        f"Partial derivative in {to_latex(variable)}",\r
+        rf"Treat {held} as constants and differentiate in \${to_latex(variable)}$.",\r
+        [rf"{name}_{{{to_latex(variable)}}}", to_latex(derivative)],\r
+        steps,\r
+    )\r
+    return derivative, step\r
+\r
+\r
+def second_partial_problem(function, first, second):\r
+    """f_{first second} = (f_first)_second: f = x³y² gives f_xy = 6x²y."""\r
+    first_derivative, first_step = partial_step(function, first, (X, Y))\r
+    second_derivative, steps, _ = derivative_with_steps(\r
+        first_derivative, Differentiation(second, partial=True), (X, Y)\r
+    )\r
+    name = f"f_{{{to_latex(first)}{to_latex(second)}}}"\r
+    again = make_step(\r
+        "Differentiate again",\r
+        rf"\${name}$ means differentiate $f_{{{to_latex(first)}}}$ again, now in \${to_latex(second)}$, "\r
+        r"treating the other variable as a constant.",\r
+        [name, to_latex(second_derivative)],\r
+        steps,\r
+    )\r
+    return Problem(\r
+        rf"Find \${name}$ for $f(x, y) = {to_latex(function)}$.",\r
+        second_derivative,\r
+        (X, Y),\r
+        [first_step, again],\r
+    )\r
+\r
+\r
+def partial_at_point_problem(function, variable, point):\r
+    """A partial derivative's value at a point: f = x²y + 3xy³ has\r
+    f_x = 2xy + 3y³, so f_x(1, 2) = 28."""\r
+    derivative, step = partial_step(function, variable, (X, Y))\r
+    value = sympy.simplify(derivative.subs({X: point[0], Y: point[1]}))\r
+    name = rf"f_{{{to_latex(variable)}}}({to_latex(point[0])}, {to_latex(point[1])})"\r
+    at = make_step(\r
+        "Partial derivative at the point",\r
+        r"Put the point's coordinates into the partial derivative.",\r
+        [name, to_latex(value)],\r
+    )\r
+    return Problem(\r
+        rf"Find \${name}$ for $f(x, y) = {to_latex(function)}$.",\r
+        value,\r
+        (),\r
+        [step, at],\r
+    )\r
+\r
+\r
+def implicit_problem(F, right, variable):\r
+    """∂z/∂x (or ∂z/∂y) when F(x, y, z) = right defines z: for\r
+    x³ + y³ + z³ + 6xyz = 1, ∂z/∂x = -(x² + 2yz)/(z² + 2xy)."""\r
+    level = F - right\r
+    derivative, variable_step = partial_step(level, variable, (X, Y, Z), "F")\r
+    z_derivative, z_step = partial_step(level, Z, (X, Y, Z), "F")\r
+    value = sympy.simplify(-derivative / z_derivative)\r
+    v = to_latex(variable)\r
+    formula = make_step(\r
+        "Implicit differentiation",\r
+        rf"Moving along the surface keeps $F$ constant, so $F_{v} + F_z \\frac{{\\partial z}}{{\\partial {v}}} = 0$, "\r
+        rf"which gives $\\frac{{\\partial z}}{{\\partial {v}}} = -\\frac{{F_{v}}}{{F_z}}$.",\r
+        [\r
+            rf"\\frac{{\\partial z}}{{\\partial {v}}}",\r
+            rf"-\\frac{{{to_latex(derivative)}}}{{{to_latex(z_derivative)}}}",\r
+            to_latex(value),\r
+        ],\r
+    )\r
+    return Problem(\r
+        rf"Find $\\frac{{\\partial z}}{{\\partial {v}}}$ if $z$ is defined implicitly as a function of $x$ and "\r
+        rf"$y$ by \${to_latex(F)} = {to_latex(right)}$.",\r
+        value,\r
+        (X, Y, Z),\r
+        [variable_step, z_step, formula],\r
+    )\r
+\r
+\r
+def three_variable_problem(function, variable):\r
+    """A partial derivative of f(x, y, z): f = xy²z³ gives f_z = 3xy²z²."""\r
+    derivative, steps, _ = derivative_with_steps(function, Differentiation(variable, partial=True), (X, Y, Z))\r
+    return Problem(\r
+        rf"Find $\\frac{{\\partial f}}{{\\partial {to_latex(variable)}}}$ for $f(x, y, z) = {to_latex(function)}$.",\r
+        derivative,\r
+        (X, Y, Z),\r
+        steps,\r
+    )\r
+\r
 \r
 def partial_derivative_problem(rng):\r
+    """One of the partial derivative exercises of Stewart 14.3: a first\r
+    partial, a second partial, a partial at a point, ∂z/∂x by implicit\r
+    differentiation, or a partial of a function of three variables."""\r
     c = rng.choice([2, 3, 4, 5])\r
     m = rng.choice([2, 3])\r
     n = rng.choice([1, 2, 3])\r
+    kind = rng.choice(["first", "first", "second", "point", "implicit", "three"])\r
+    if kind == "implicit":\r
+        F, right = rng.choice(\r
+            [\r
+                (X**3 + Y**3 + Z**3 + 6 * X * Y * Z, 1),\r
+                (X**2 + 2 * Y**2 + 3 * Z**2, 1),\r
+                (sympy.exp(Z) - X * Y * Z, 0),\r
+                (Y * Z + X * sympy.log(Y) - Z**2, 0),\r
+            ]\r
+        )\r
+        return implicit_problem(F, sympy.Integer(right), rng.choice([X, Y]))\r
+    if kind == "three":\r
+        function = rng.choice(\r
+            [\r
+                X * Y**2 * Z**3,\r
+                sympy.exp(X * Y * Z),\r
+                X * sympy.sin(Y * Z),\r
+                sympy.log(X + 2 * Y + 3 * Z),\r
+                X**2 * Y * Z + Y * Z**3,\r
+            ]\r
+        )\r
+        return three_variable_problem(function, rng.choice([X, Y, Z]))\r
+    if kind == "second":\r
+        function = rng.choice(\r
+            [X**3 * Y**2, X**m * Y**n + c * X * Y, sympy.sin(c * X * Y), sympy.exp(c * X) * Y**2, X * sympy.exp(c * Y)]\r
+        )\r
+        first, second = rng.choice([(X, X), (Y, Y), (X, Y)])\r
+        return second_partial_problem(function, first, second)\r
+    if kind == "point":\r
+        function = rng.choice([X**2 * Y + 3 * X * Y**3, c * X**m * Y**n, X * sympy.exp(Y), sympy.log(X**2 + Y**2)])\r
+        point = (sympy.Integer(rng.choice([1, 2])), sympy.Integer(rng.choice([0, 1, 2])))\r
+        if function == sympy.log(X**2 + Y**2) and point == (0, 0):\r
+            point = (sympy.Integer(1), sympy.Integer(1))\r
+        return partial_at_point_problem(function, rng.choice([X, Y]), point)\r
     function = rng.choice(\r
         [\r
             c * X**m * Y**n,\r
@@ -8235,7 +9148,6 @@ def partial_derivative_problem(rng):\r
         (X, Y),\r
         steps,\r
     )\r
-\r
 \r
 def double_integral_problem(rng):\r
     """An iterated integral over a rectangle, or over a region with a curved or\r
@@ -8424,13 +9336,224 @@ def curve_problem(rng):\r
     return Problem(rf"Find the length of the curve {description}.", value, (), [step])\r
 \r
 \r
+def curve_text(x, y, z):\r
+    return rf"$\\mathbf{{r}}(t) = {vector_latex((x, y, z))}$"\r
+\r
+\r
+def at_moment(curve, at):\r
+    """The position, velocity, and acceleration at t = at, simplified."""\r
+    return tuple(simplified(curve[key].subs(T, at)) for key in ("position", "velocity", "acceleration"))\r
+\r
+\r
+def tangent_line_problem(x, y, z, at):\r
+    """The tangent line at t = at: ⟨t², 2t, t³⟩ at t = 1 gives\r
+    (1, 2, 1) + t⟨2, 2, 3⟩."""\r
+    curve = build_space_curve(x, y, z, (at, at), at)\r
+    (velocity_step, _), _ = velocity_steps(curve)\r
+    point, direction, _ = at_moment(curve, at)\r
+    at_latex = to_latex(at)\r
+    steps = [\r
+        velocity_step,\r
+        make_step(\r
+            "Point and direction at the moment",\r
+            rf"Put $t = {at_latex}$ into $\\mathbf{{r}}(t)$ for the point the line goes through, and "\r
+            r"into $\\mathbf{r}'(t)$ for its direction: the tangent line points the way the curve is "\r
+            r"moving there.",\r
+            [\r
+                separate(\r
+                    rf"\\mathbf{{r}}({at_latex}) = {vector_latex(point)}",\r
+                    rf"\\mathbf{{r}}'({at_latex}) = {vector_latex(direction)}",\r
+                )\r
+            ],\r
+        ),\r
+        make_step(\r
+            "Tangent line to a curve",\r
+            r"A line is a point plus multiples of a direction: $\\mathbf{L}(t) = \\mathbf{r}(a) + t\\,\\mathbf{r}'(a)$.",\r
+            [line_latex(point, direction)],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"Find the tangent line to {curve_text(x, y, z)} at $t = {at_latex}$.",\r
+        (point, direction),\r
+        (),\r
+        steps,\r
+        kind="line",\r
+    )\r
+\r
+\r
+def position_problem(acceleration, initial_velocity, initial_position, at):\r
+    """The position at t = at from the acceleration and the starting velocity\r
+    and position: a = ⟨2, 6t, 0⟩, v(0) = ⟨1, 0, 1⟩, r(0) = 0 give\r
+    r(t) = ⟨t² + t, t³, t⟩, so r(2) = ⟨6, 8, 2⟩."""\r
+    velocity = initial_velocity + acceleration.applyfunc(lambda part: sympy.integrate(part, (T, 0, T)))\r
+    position = initial_position + velocity.applyfunc(lambda part: sympy.integrate(part, (T, 0, T)))\r
+    value = position.subs(T, at)\r
+    at_latex = to_latex(at)\r
+    steps = [\r
+        make_step(\r
+            "Velocity from acceleration",\r
+            r"Velocity is the antiderivative of acceleration, one component at a time. Each component "\r
+            r"gets a constant, and $\\mathbf{v}(0)$ fixes them: $\\mathbf{v}(t) = \\mathbf{v}(0) + "\r
+            r"\\int_0^t \\mathbf{a}(s)\\,ds$.",\r
+            [rf"\\mathbf{{v}}(t) = {vector_latex(velocity)}"],\r
+        ),\r
+        make_step(\r
+            "Position from velocity",\r
+            r"Position is the antiderivative of velocity, the same way, with $\\mathbf{r}(0)$ fixing "\r
+            r"the constants: $\\mathbf{r}(t) = \\mathbf{r}(0) + \\int_0^t \\mathbf{v}(s)\\,ds$.",\r
+            [rf"\\mathbf{{r}}(t) = {vector_latex(position)}"],\r
+        ),\r
+        make_step(\r
+            "Position at the moment",\r
+            rf"Put $t = {at_latex}$ into $\\mathbf{{r}}(t)$.",\r
+            [rf"\\mathbf{{r}}({at_latex})", vector_latex(value)],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"A particle has acceleration $\\mathbf{{a}}(t) = {vector_latex(acceleration)}$, initial velocity "\r
+        rf"$\\mathbf{{v}}(0) = {vector_latex(initial_velocity)}$, and initial position "\r
+        rf"$\\mathbf{{r}}(0) = {vector_latex(initial_position)}$. Find its position at $t = {at_latex}$. "\r
+        rf"{VECTOR_FORMAT}",\r
+        value,\r
+        (),\r
+        steps,\r
+        kind="vector",\r
+    )\r
+\r
+\r
+def unit_tangent_problem(x, y, z, at):\r
+    """T at t = at: ⟨3t, 4 sin t, 4 cos t⟩ at t = 0 has r'(0) = ⟨3, 4, 0⟩ of\r
+    length 5, so T(0) = ⟨3/5, 4/5, 0⟩."""\r
+    curve = build_space_curve(x, y, z, (at, at), at)\r
+    (velocity_step, _), _ = velocity_steps(curve)\r
+    _, velocity, _ = at_moment(curve, at)\r
+    speed = magnitude(velocity)\r
+    tangent = simplified(velocity / speed)\r
+    at_latex = to_latex(at)\r
+    steps = [\r
+        velocity_step,\r
+        make_step(\r
+            "Unit tangent vector",\r
+            r"Divide the velocity by its length, which keeps its direction and makes its length 1: "\r
+            r"$\\mathbf{T} = \\frac{\\mathbf{r}'}{|\\mathbf{r}'|}$.",\r
+            [\r
+                separate(\r
+                    rf"\\mathbf{{r}}'({at_latex}) = {vector_latex(velocity)}, \\quad "\r
+                    rf"|\\mathbf{{r}}'({at_latex})| = {to_latex(speed)}",\r
+                    rf"\\mathbf{{T}}({at_latex}) = {vector_latex(tangent)}",\r
+                )\r
+            ],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"Find the unit tangent vector $\\mathbf{{T}}$ of {curve_text(x, y, z)} at $t = {at_latex}$. {VECTOR_FORMAT}",\r
+        tangent,\r
+        (),\r
+        steps,\r
+        kind="vector",\r
+    )\r
+\r
+\r
+def acceleration_part_problem(x, y, z, at, part):\r
+    """The tangential or normal component of acceleration at t = at:\r
+    ⟨3t, 4t, t²⟩ at t = 6 has a_T = 24/13 and a_N = 10/13."""\r
+    curve = build_space_curve(x, y, z, (at, at), at)\r
+    _, velocity, acceleration = at_moment(curve, at)\r
+    speed = magnitude(velocity)\r
+    at_latex = to_latex(at)\r
+    moment = make_step(\r
+        "Velocity and acceleration at the moment",\r
+        rf"Differentiate $\\mathbf{{r}}(t)$ twice, then put in $t = {at_latex}$.",\r
+        [\r
+            separate(\r
+                rf"\\mathbf{{r}}'({at_latex}) = {vector_latex(velocity)}, \\quad |\\mathbf{{r}}'({at_latex})| = {to_latex(speed)}",\r
+                rf"\\mathbf{{r}}''({at_latex}) = {vector_latex(acceleration)}",\r
+            )\r
+        ],\r
+    )\r
+    if part == "tangential":\r
+        value = sympy.radsimp(velocity.dot(acceleration) / speed)\r
+        part_step = make_step(\r
+            "Tangential component of acceleration",\r
+            r"The part of the acceleration along the motion speeds the particle up or slows it down: "\r
+            r"$a_T = \\frac{\\mathbf{r}' \\cdot \\mathbf{r}''}{|\\mathbf{r}'|}$, the scalar projection of "\r
+            r"$\\mathbf{r}''$ onto $\\mathbf{r}'$.",\r
+            [\r
+                "a_T",\r
+                rf"\\frac{{{products_latex(velocity, acceleration)}}}{{{to_latex(speed)}}}",\r
+                to_latex(value),\r
+            ],\r
+        )\r
+        name = r"tangential component $a_T$"\r
+    else:\r
+        cross = simplified(velocity.cross(acceleration))\r
+        value = sympy.radsimp(magnitude(cross) / speed)\r
+        part_step = make_step(\r
+            "Normal component of acceleration",\r
+            r"The part of the acceleration across the motion turns the particle: "\r
+            r"$a_N = \\frac{|\\mathbf{r}' \\times \\mathbf{r}''|}{|\\mathbf{r}'|}$, since the cross "\r
+            r"product keeps only that part.",\r
+            [\r
+                "a_N",\r
+                rf"\\frac{{|{vector_latex(cross)}|}}{{{to_latex(speed)}}}",\r
+                to_latex(value),\r
+            ],\r
+        )\r
+        name = r"normal component $a_N$"\r
+    return Problem(\r
+        rf"Find the {name} of the acceleration of {curve_text(x, y, z)} at $t = {at_latex}$.",\r
+        value,\r
+        (),\r
+        [moment, part_step],\r
+    )\r
+\r
+\r
 def space_curve_problem(rng):\r
-    """The speed or curvature of a space curve at a point, or an arc length\r
-    built so that its integral has an exact value."""\r
+    """One of the space curve exercises of Stewart 13.1 to 13.4: the speed,\r
+    an arc length, or the curvature, as before, or a tangent line, the\r
+    position from the acceleration, the unit tangent, or a component of\r
+    the acceleration."""\r
     pi = sympy.pi\r
     a, b = rng.choice([(3, 4), (4, 3), (1, 1), (5, 12)])\r
     helix = (a * sympy.cos(T), a * sympy.sin(T), b * T)\r
-    kind = rng.choice(["speed", "arc length", "curvature"])\r
+    kind = rng.choice(\r
+        ["speed", "arc length", "curvature", "tangent line", "position", "unit tangent", "acceleration"]\r
+    )\r
+    if kind == "tangent line":\r
+        (x, y, z), at = rng.choice(\r
+            [\r
+                ((T**2, 2 * T, T**3), rng.choice([1, 2])),\r
+                ((T, T**2, T**3), rng.choice([1, -1])),\r
+                ((1 + 2 * T, T**3 - T, T**3 + T), 1),\r
+                ((sympy.exp(T), T, T**2), 0),\r
+            ]\r
+        )\r
+        return tangent_line_problem(x, y, z, sympy.Integer(at))\r
+    if kind == "position":\r
+        choices = [sympy.Integer(0), sympy.Integer(2), 6 * T, 12 * T**2, sympy.Integer(-10)]\r
+        acceleration = sympy.Matrix([rng.choice(choices) for _ in range(3)])\r
+        start_velocity = sympy.Matrix([rng.randint(-2, 2) for _ in range(3)])\r
+        start_position = sympy.Matrix([rng.randint(-2, 2) for _ in range(3)])\r
+        return position_problem(acceleration, start_velocity, start_position, sympy.Integer(rng.choice([1, 2])))\r
+    if kind == "unit tangent":\r
+        (x, y, z), at = rng.choice(\r
+            [\r
+                ((3 * T, 4 * sympy.sin(T), 4 * sympy.cos(T)), rng.choice([0, pi / 2])),\r
+                ((sympy.cos(T), sympy.sin(T), T), rng.choice([0, pi])),\r
+                ((2 * T, T**2, sympy.Rational(1, 3) * T**3), rng.choice([1, 2])),\r
+                ((T, T**2, T**3), 1),\r
+            ]\r
+        )\r
+        return unit_tangent_problem(x, y, z, sympy.sympify(at))\r
+    if kind == "acceleration":\r
+        (x, y, z), at = rng.choice(\r
+            [\r
+                ((3 * T, 4 * T, T**2), rng.choice([0, 6])),\r
+                ((sympy.cos(T), sympy.sin(T), T), rng.choice([0, pi / 2])),\r
+                ((T, T**2, T**3), 1),\r
+            ]\r
+        )\r
+        return acceleration_part_problem(x, y, z, sympy.sympify(at), rng.choice(["tangential", "normal"]))\r
     if kind == "speed":\r
         (x, y, z), at = rng.choice(\r
             [\r
@@ -8448,7 +9571,9 @@ def space_curve_problem(rng):\r
         (x, y, z), low, high = rng.choice(\r
             [\r
                 (helix, 0, 2 * pi),\r
-                ((sympy.exp(T), sympy.exp(-T), sympy.sqrt(2) * T), 0, 1),\r
+                # Speed t² + 2, a perfect square under the root. (⟨e^t, e^-t, √2 t⟩,\r
+                # whose speed is e^t + e^-t, took SymPy seconds in the browser.)\r
+                ((2 * T, T**2, T**3 / 3), 0, rng.choice([1, 3])),\r
                 ((sympy.cos(T), sympy.sin(T), T), 0, rng.choice([pi, 2 * pi])),\r
             ]\r
         )\r
@@ -8474,7 +9599,6 @@ def space_curve_problem(rng):\r
     value = sympy.simplify(curve["curvature"].subs(T, at))\r
     prompt = rf"Find the curvature $\\kappa$ of $\\mathbf{{r}}(t) = {vector_latex((x, y, z))}$ at $t = {to_latex(at)}$."\r
     return Problem(prompt, value, (), [*steps, step])\r
-\r
 \r
 def coordinates_problem(rng):\r
     """A triple integral over a solid that is easy in cylindrical or spherical\r
@@ -8817,15 +9941,128 @@ def stokes_problem(rng):\r
     )\r
 \r
 \r
-def cross_product_problem(rng):\r
-    """A component of a × b, the area of the parallelogram they span, or the\r
-    area of a triangle from its corners."""\r
+def nonparallel_pair(rng):\r
     a, b = nonzero_vector(rng), nonzero_vector(rng)\r
     while a.cross(b) == sympy.zeros(3, 1):\r
         b = nonzero_vector(rng)  # Parallel vectors span no area.\r
+    return a, b\r
+\r
+\r
+def cross_vector_problem(a, b):\r
+    """The whole a × b: ⟨1, 2, 3⟩ × ⟨4, 5, 6⟩ = ⟨-3, 6, -3⟩."""\r
+    cross, step = cross_product_step(a, b)\r
+    return Problem(\r
+        rf"Find $\\mathbf{{a}} \\times \\mathbf{{b}}$ for {vectors_text(a, b)}. {VECTOR_FORMAT}",\r
+        cross,\r
+        (),\r
+        [step],\r
+        kind="vector",\r
+    )\r
+\r
+\r
+def perpendicular_to_both_problem(a, b):\r
+    """A vector perpendicular to a and b: any nonzero multiple of a × b, like\r
+    ⟨1, -1, 1⟩ (or ⟨-2, 2, -2⟩) for ⟨1, 1, 0⟩ and ⟨0, 1, 1⟩."""\r
+    cross, step = cross_product_step(a, b)\r
+    check = make_step(\r
+        "Perpendicular to both",\r
+        r"$\\mathbf{a} \\times \\mathbf{b}$ is built to be perpendicular to both vectors: its dot "\r
+        r"product with each is 0. Any nonzero multiple of it is perpendicular to both too.",\r
+        [r"(\\mathbf{a} \\times \\mathbf{b}) \\cdot \\mathbf{a}", products_latex(cross, a), "0"],\r
+    )\r
+    return Problem(\r
+        rf"Find a nonzero vector perpendicular to both {vectors_text(a, b)}. Any nonzero multiple "\r
+        rf"of a right answer also counts. {VECTOR_FORMAT}",\r
+        cross,\r
+        (),\r
+        [step, check],\r
+        kind="direction",\r
+    )\r
+\r
+\r
+def box_volume_problem(a, b, c):\r
+    """The volume of the parallelepiped with edges a, b, c, |a · (b × c)|:\r
+    2 for ⟨1, 1, 0⟩, ⟨0, 1, 1⟩, ⟨1, 0, 1⟩."""\r
+    cross, cross_step = cross_product_step(b, c, ("b", "c"))\r
+    triple = a.dot(cross)\r
+    volume = abs(triple)\r
+    steps = [\r
+        cross_step,\r
+        make_step(\r
+            "Triple product",\r
+            r"$\\mathbf{b} \\times \\mathbf{c}$ is as long as the area of the base on $\\mathbf{b}$ and "\r
+            r"$\\mathbf{c}$ and points straight out of it, so its dot product with $\\mathbf{a}$ "\r
+            r"multiplies that area by the box's height, up to sign.",\r
+            [r"\\mathbf{a} \\cdot (\\mathbf{b} \\times \\mathbf{c})", products_latex(a, cross), to_latex(triple)],\r
+        ),\r
+        make_step(\r
+            "Volume of the box",\r
+            r"A volume isn't negative, so take the absolute value of the triple product.",\r
+            ["V", rf"\\left|{to_latex(triple)}\\right|", to_latex(volume)],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"Find the volume of the parallelepiped (slanted box) with edges $\\mathbf{{a}} = {vector_latex(a)}$, "\r
+        rf"$\\mathbf{{b}} = {vector_latex(b)}$, and $\\mathbf{{c}} = {vector_latex(c)}$.",\r
+        volume,\r
+        (),\r
+        steps,\r
+    )\r
+\r
+\r
+def coplanar_problem(a, b, c):\r
+    """The c that puts three vectors in one plane (c contains the unknown):\r
+    ⟨1, 2, 3⟩, ⟨0, 1, 4⟩, ⟨2, 5, c⟩ need c - 10 = 0, so c = 10."""\r
     cross, cross_step = cross_product_step(a, b)\r
-    vectors = rf"$\\mathbf{{a}} = {vector_latex(a)}$ and $\\mathbf{{b}} = {vector_latex(b)}$"\r
-    kind = rng.choice(["component", "area", "triangle"])\r
+    triple = sympy.expand(c.dot(cross))\r
+    value = sympy.solve(triple, C)[0]\r
+    steps = [\r
+        cross_step,\r
+        make_step(\r
+            "Coplanar means a triple product of 0",\r
+            r"Three vectors lie in one plane exactly when the box they span is flat, with volume 0, "\r
+            r"so set $\\mathbf{w} \\cdot (\\mathbf{a} \\times \\mathbf{b})$ equal to 0.",\r
+            [r"\\mathbf{w} \\cdot (\\mathbf{a} \\times \\mathbf{b})", products_latex(c, cross), to_latex(triple), "0"],\r
+        ),\r
+        make_step(\r
+            "Solve the equation for c",\r
+            r"The triple product is a number times $c$ plus a number, so solve for $c$.",\r
+            ["c", to_latex(value)],\r
+        ),\r
+    ]\r
+    return Problem(\r
+        rf"Find the number $c$ for which $\\mathbf{{a}} = {vector_latex(a)}$, $\\mathbf{{b}} = {vector_latex(b)}$, "\r
+        rf"and $\\mathbf{{w}} = {vector_latex(c)}$ lie in one plane.",\r
+        value,\r
+        (),\r
+        steps,\r
+    )\r
+\r
+\r
+def cross_product_problem(rng):\r
+    """One of the cross product exercises of Stewart 12.4: a component of\r
+    a × b or the whole vector, a vector perpendicular to both, the area of a\r
+    parallelogram or a triangle, the volume of a box, or the c that makes\r
+    three vectors coplanar."""\r
+    kind = rng.choice(["component", "area", "triangle", "cross", "perpendicular", "box", "coplanar"])\r
+    if kind == "box":\r
+        a, b, c = nonzero_vector(rng), nonzero_vector(rng), nonzero_vector(rng)\r
+        while a.dot(b.cross(c)) == 0:\r
+            c = nonzero_vector(rng)  # Coplanar edges make a flat box.\r
+        return box_volume_problem(a, b, c)\r
+    a, b = nonparallel_pair(rng)\r
+    if kind == "cross":\r
+        return cross_vector_problem(a, b)\r
+    if kind == "perpendicular":\r
+        return perpendicular_to_both_problem(a, b)\r
+    if kind == "coplanar":\r
+        cross = a.cross(b)\r
+        index = rng.choice([i for i in range(3) if cross[i] != 0])\r
+        w = nonzero_vector(rng)\r
+        w[index] = C\r
+        return coplanar_problem(a, b, w)\r
+    cross, cross_step = cross_product_step(a, b)\r
+    vectors = vectors_text(a, b)\r
     if kind == "component":\r
         index = rng.choice([0, 1, 2])\r
         name = ("first", "second", "third")[index]\r
@@ -8853,7 +10090,6 @@ def cross_product_problem(rng):\r
         (),\r
         [cross_step, area_step],\r
     )\r
-\r
 \r
 def small_point(rng):\r
     return sympy.Matrix([rng.randint(-4, 4) for _ in range(3)])\r
@@ -9513,9 +10749,18 @@ def build_problem(request):\r
     lesson, seed = request.get("lesson"), request.get("seed")\r
     if not isinstance(seed, int) or (lesson not in GENERATORS and lesson not in LEVELED_GENERATORS):\r
         raise InputError("That practice problem doesn't exist.")\r
+    level = practice_level(request) if lesson in LEVELED_GENERATORS else 1\r
+    return cached_problem(lesson, seed, level)\r
+\r
+\r
+# The page asks for each problem up to three times: to show it, for its hints,\r
+# and to check an answer. Building one can take a second or more, so the most\r
+# recent are kept. Problems aren't changed after they are built.\r
+@functools.lru_cache(maxsize=16)\r
+def cached_problem(lesson, seed, level):\r
     rng = random.Random(seed)\r
     if lesson in LEVELED_GENERATORS:\r
-        return LEVELED_GENERATORS[lesson](rng, practice_level(request))\r
+        return LEVELED_GENERATORS[lesson](rng, level)\r
     return GENERATORS[lesson](rng)\r
 \r
 \r
@@ -9538,6 +10783,8 @@ def expected_latex(problem):\r
         return line_latex(*problem.expected)\r
     if problem.kind == "plane":\r
         return plane_latex(*problem.expected)\r
+    if problem.kind in ("vector", "direction"):\r
+        return vector_latex(problem.expected)\r
     return to_latex(problem.expected)\r
 \r
 \r
@@ -9549,6 +10796,17 @@ def read_answer(problem, latex):\r
     if problem.kind == "plane":\r
         plane = parse_plane_answer(latex)\r
         return same_plane(plane, problem.expected), plane_latex(*plane)\r
+    if problem.kind == "vector":\r
+        vector = parse_vector_answer(latex)\r
+        # Each component counts the way a one-number answer does: exact, or a\r
+        # decimal with four significant digits.\r
+        correct = all(is_correct(typed, expected, ()) for typed, expected in zip(vector, problem.expected))\r
+        return correct, vector_latex(vector)\r
+    if problem.kind == "direction":\r
+        # Any nonzero vector pointing the same way, or the opposite way, counts.\r
+        vector = parse_vector_answer(latex)\r
+        correct = vector != sympy.zeros(3, 1) and parallel(vector, problem.expected)\r
+        return correct, vector_latex(vector)\r
     answer = parse_function(latex_to_text(latex), problem.variables)\r
     return is_correct(answer, problem.expected, problem.variables), to_latex(answer)\r
 \r
@@ -12306,13 +13564,17 @@ def length_step(vector, name):\r
     )\r
 \r
 \r
+def products_latex(a, b):\r
+    """a₁ · b₁ + a₂ · b₂ + a₃ · b₃, with a dot so that 4 · 2 doesn't read as 42."""\r
+    return " + ".join(rf"{factor_latex(x)} \\cdot {factor_latex(y)}" for x, y in zip(a, b))\r
+\r
+\r
 def dot_product_step(a, b):\r
-    products = " + ".join(f"{factor_latex(x)} {factor_latex(y)}" for x, y in zip(a, b))\r
     return make_step(\r
         "Dot product",\r
         r"Multiply matching components and add: "\r
         r"$\\mathbf{a} \\cdot \\mathbf{b} = a_1 b_1 + a_2 b_2 + a_3 b_3$.",\r
-        [r"\\mathbf{a} \\cdot \\mathbf{b}", products, to_latex(sympy.simplify(a.dot(b)))],\r
+        [r"\\mathbf{a} \\cdot \\mathbf{b}", products_latex(a, b), to_latex(sympy.simplify(a.dot(b)))],\r
     )\r
 \r
 \r
@@ -12374,8 +13636,9 @@ def projection_results(a, b, dot):\r
     return scalar, vector, step\r
 \r
 \r
-def cross_product_step(a, b):\r
-    """a × b from the determinant, one component at a time."""\r
+def cross_product_step(a, b, names=("a", "b")):\r
+    """a × b from the determinant, one component at a time. The names are how\r
+    the step writes the vectors, like ("b", "c") for b × c."""\r
     cross = a.cross(b)\r
     components = [(1, 2), (2, 0), (0, 1)]\r
     written = ", ".join(\r
@@ -12388,7 +13651,7 @@ def cross_product_step(a, b):\r
         r"crosses out its own column and takes the 2 by 2 determinant of what is left, with the middle "\r
         r"one's sign flipped: $\\langle a_2 b_3 - a_3 b_2,\\ a_3 b_1 - a_1 b_3,\\ a_1 b_2 - a_2 b_1 \\rangle$.",\r
         [\r
-            r"\\mathbf{a} \\times \\mathbf{b}",\r
+            rf"\\mathbf{{{names[0]}}} \\times \\mathbf{{{names[1]}}}",\r
             r"\\begin{vmatrix} \\mathbf{i} & \\mathbf{j} & \\mathbf{k} \\\\ "\r
             + " & ".join(to_latex(component) for component in a)\r
             + r" \\\\ "\r
